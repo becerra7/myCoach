@@ -32,6 +32,7 @@ function abrirEditor(origen) {
       <p class="rel-estado" id="ed-estado" role="status">Cargando el mapa…</p>
       <div class="mf-zoom rel-zoom" hidden><button type="button" aria-label="Acercar" data-a="ed-zoom" data-v="1">${ic('plus', 22)}</button><button type="button" aria-label="Alejar" data-a="ed-zoom" data-v="-1">${ic('minus', 22)}</button><button type="button" aria-label="Ver la ruta entera" data-a="ed-entera">${ic('sync', 20)}</button></div>
       <div class="seg rel-tipo" id="ed-tipo" role="group" aria-label="Tipo de mapa" hidden></div>
+      <div class="lad-ctl" id="ed-lad" hidden></div>
       <p class="ed-pista" id="ed-pista" role="status" hidden></p></div>
     <div class="rel-panel ed-panel" id="ed-panel" hidden></div>`;
   app.append(el); requestAnimationFrame(() => el.classList.add('in')); el.querySelector('.close').focus();
@@ -95,6 +96,7 @@ function edMontar() {
     map.addLayer({ id: 'huella', type: 'line', source: 'huella', layout: redondo, paint: { 'line-color': col('--huella'), 'line-width': ['interpolate', ['linear'], ['zoom'], 9, 1.5, 14, 3.5],
       // Estas líneas tienen un punto cada varios cientos de metros: de lejos dicen por dónde sueles ir; de cerca atajarían por medio de las manzanas, así que se apagan.
       'line-opacity': ['interpolate', ['linear'], ['zoom'], 11.5, .55, 13.2, .3, 14.2, 0] } });
+    ladCapa(map, 'huella'); // en skimo, la inclinación de las laderas: por debajo de todo lo demás (60-ladera.js)
     map.addLayer({ id: 'ruta-borde', type: 'line', source: 'ruta', layout: redondo, paint: { 'line-color': '#ffffff', 'line-width': 8 } });
     // Los colores de las líneas no siguen al tema: el mapa es claro con la app en claro o en oscuro (como en el relieve).
     map.addLayer({ id: 'ruta', type: 'line', source: 'ruta', layout: redondo, paint: { 'line-color': '#1D4FA0', 'line-width': 4.5 } });
@@ -106,6 +108,7 @@ function edMontar() {
     map.addLayer({ id: 'nuevo-borde', type: 'line', source: 'nuevo', layout: redondo, paint: { 'line-color': '#ffffff', 'line-width': 10 } });
     map.addLayer({ id: 'nuevo', type: 'line', source: 'nuevo', layout: redondo, paint: { 'line-color': '#15191E', 'line-width': 5.5 } });
     map.on('click', e => edToque(e));
+    map.on('zoomend', () => { if (ED.dep === 'skimo') edLaderas(); });
     $('#ed-estado').hidden = true; $('#editor .rel-zoom').hidden = false;
     const atr = $('#ed-map .maplibregl-ctrl-attrib'); if (atr) atr.classList.remove('maplibregl-compact-show');
     edCapas(); edTipo(); edTerreno(); edPintar();
@@ -126,6 +129,17 @@ function edCapas() {
   if (map.getLayer('senal')) map.removeLayer('senal'); map.removeSource('senal');
   map.addSource('senal', { type: 'raster', tiles: [url], tileSize: 256, maxzoom: 17, attribution: atr });
   if (edOpc('edSenal')) map.addLayer({ id: 'senal', type: 'raster', source: 'senal', paint: { 'raster-opacity': .85 } }, 'huella');
+  edLaderas();
+}
+/* Skimo: las laderas por inclinación, con el mismo botón y la misma leyenda que en el relieve. Se recuerda aparte (S.edLaderas). */
+function edLaderas() {
+  const map = ED.map, el = $('#ed-lad'); if (!map || !el || !map.getLayer('laderas')) return;
+  const sk = ED.dep === 'skimo', on = sk && S.edLaderas !== false;
+  map.setLayoutProperty('laderas', 'visibility', on ? 'visible' : 'none'); el.hidden = !sk; if (!sk) return;
+  // La capa solo se pinta de cerca: de lejos se dice, para que no parezca que no hay nada empinado.
+  const lejos = on && map.getZoom() < 12 ? '<span class="lad-lejos">Acerca el mapa para verlas</span>' : '';
+  const k = `${on}${lejos ? 1 : 0}`; if (el.dataset.k === k) return; el.dataset.k = k; // en el repaso, el zoom cambia a cada imagen: solo se repinta si cambia algo
+  el.innerHTML = `<button type="button" class="lad-btn" data-a="ed-laderas" aria-pressed="${on}">${on ? '✓ ' : ''}Laderas</button>${on ? ladLeyendaMapa(lejos) : ''}`;
 }
 function edTipo() {
   const map = ED.map, k = REL_MAPAS.some(m => m[0] === S.edMapa) ? S.edMapa : 'mapa'; if (!map || !map.getLayer('sat')) return;
@@ -365,6 +379,7 @@ Object.assign(ACTIONS, {
   'ed-mapa': el => { S.edMapa = el.dataset.v; save(); edTipo(); const b = $(`#ed-tipo [data-v="${S.edMapa}"]`); if (b) b.focus(); },
   'ed-modo': el => { ED.modo = el.dataset.v; edPintar(); const b = $(`#ed-panel [data-a="ed-modo"][data-v="${ED.modo}"]`); if (b) b.focus(); },
   'ed-opciones': () => edOpciones(),
+  'ed-laderas': () => { S.edLaderas = S.edLaderas === false; save(); edLaderas(); const b = $('#ed-lad .lad-btn'); if (b) b.focus(); },
     'ed-dep': el => { ED.dep = el.dataset.v; fillSheet(); edCapas(); edTerreno(); edPintar(); if (ED.vias.length) edPedirTramo(); },
   'ed-firme': el => { S.edFirme = el.dataset.v; save(); fillSheet(); edPintar(); if (ED.vias.length) edPedirTramo(); },
   'ed-volver': () => { const P = ED.P; if (P.length > 1) edAlargar([[P[0][0], P[0][1], P[0][12]]]); },

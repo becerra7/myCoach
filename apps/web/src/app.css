@@ -16,6 +16,8 @@
   --map-off:#E3E8EC;--map-off-line:#FFFFFF;--map-on:#9DB9E6;--map-on-line:#1D4FA0;
   --sim:#7A5AB8;
   --huella:#8A4FD6; /* por donde ya has pasado, en el editor de rutas: va sobre el mapa, que es claro en los dos temas */
+  /* Inclinación de la ladera (60-ladera.js), los colores de siempre en los mapas de nieve. Van sobre el mapa: no cambian con el tema */
+  --ladera-0:#2E9A68;--ladera-30:#F5D31F;--ladera-35:#F28A1A;--ladera-40:#D9261C;--ladera-45:#8A2BB0;
   --font-ui:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display",system-ui,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
   --font-num:"Barlow Condensed","Roboto Condensed","Arial Narrow",-apple-system,system-ui,sans-serif;
   --spring:linear(0,.009,.035 2.1%,.141,.281 6.7%,.723 12.9%,.938 16.7%,1.017,1.077,1.121,1.149 24.3%,1.159,1.163,1.161,1.154 29.9%,1.129 32.8%,1.051 39.6%,1.017 43.1%,.991,.977 51%,.974 53.8%,.975 57.1%,.997 69.8%,1.003 76.9%,1.004 83.8%,1);
@@ -446,6 +448,26 @@ body.framed .toasts{top:50px}
 .rel-ley i{display:block;height:6px;border-radius:3px}
 .rel-ley div{margin-top:4px}
 .relieve .maplibregl-ctrl-attrib{font-size:11px}
+/* Inclinación de la ladera (60-ladera.js): el botón de la capa con su leyenda, sobre el mapa, y el resumen bajo el perfil */
+.lad-ctl{position:absolute;left:12px;top:64px;z-index:2;display:flex;flex-direction:column;align-items:flex-start;gap:6px}
+.lad-ctl[hidden]{display:none}
+.lad-btn{min-height:var(--tap);padding:0 14px;border:0;border-radius:var(--r-ctl);background:var(--card);color:var(--label);font:inherit;font-size:13px;font-weight:600;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.2)}
+.lad-btn[aria-pressed="true"]{background:var(--tint);color:var(--tint-ink)}
+.lad-ley{display:flex;gap:8px;padding:6px 10px;border-radius:var(--r-in,10px);background:var(--card);color:var(--label);font-size:12px;font-variant-numeric:tabular-nums;box-shadow:0 4px 14px rgba(0,0,0,.2)}
+.lad-ley span{display:flex;align-items:center;gap:4px;white-space:nowrap}
+.lad-ley i{display:block;width:10px;height:10px;border-radius:2px}
+.lad-ley .lad-lejos{flex-basis:100%;color:var(--label-2)}
+.lad-ley:has(.lad-lejos){flex-wrap:wrap;max-width:220px}
+.lad-max{display:grid;grid-template-columns:repeat(auto-fit,minmax(0,1fr));gap:8px}
+.lad-max .btn{min-height:var(--tap);font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap}
+.lad-max .btn b{font-weight:700;margin-left:4px}
+@container app (min-width:840px){.lad-max{grid-template-columns:repeat(2,max-content)}}
+.lad-reparto .small,.lad-nota{color:var(--label-2)}
+.lad-reparto ol{list-style:none;margin:4px 0 0;padding:0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}
+.lad-reparto li{display:flex;flex-direction:column;gap:2px;font-size:12px;color:var(--label-2);font-variant-numeric:tabular-nums}
+.lad-reparto li i{display:block;height:6px;border-radius:3px}
+.lad-reparto li b{font-size:15px;color:var(--label);font-weight:650}
+.lad-nota{margin:0;font-size:12px}
 @container app (min-width:840px){.rel-panel{padding:16px 24px 20px}.rel-perfil{height:96px}.rel-cifras{grid-auto-columns:120px;justify-content:start}}
 /* Editor de rutas (61-rutas-editor.js): el mismo marco que el mapa en relieve, con el mapa plano y el panel de la ruta debajo */
 .app:has(.mapfull.relieve) .layer{z-index:65} /* las hojas y los diálogos del editor van por encima del mapa */

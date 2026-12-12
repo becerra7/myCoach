@@ -4,7 +4,7 @@
    Relieve: Mapterhorn. Mapa base: OpenFreeMap (datos de OpenStreetMap). Ninguno recibe el recorrido, solo la zona que se mira. */
 
 const ORIGEN_WEB = (() => { try { const s = document.currentScript; return s && s.src ? new URL(s.src).origin : ''; } catch (e) { return ''; } })();
-const REL = { a: null, t: null, modo: 'pend', map: null, punto: null, i: 0, foco: null, play: false, f: 0, vel: 1, rumbo: 0, raf: 0, ts: 0, entra: null, zoomObj: null, tramo: null, ext: null, rotulos: null };
+const REL = { a: null, t: null, modo: 'pend', quiere: 'pend', map: null, punto: null, i: 0, foco: null, play: false, f: 0, vel: 1, rumbo: 0, raf: 0, ts: 0, entra: null, zoomObj: null, tramo: null, ext: null, rotulos: null };
 const REL_TRAZAS = new Map(); // en memoria: no se guarda en el navegador (son cientos de puntos por salida)
 const REL_DEM = 'https://tiles.mapterhorn.com/tilejson.json', REL_EXAG = 1.4;
 // Mapa en color (bosque, agua, carreteras) también con la app en oscuro: en gris o en negro no se lee el terreno.
@@ -31,18 +31,21 @@ function relRgb(token) {
 
 /* Las tres maneras de pintar el trazado. Cada una: de qué valor a qué valor y con qué colores (tokens). */
 function relEscala(modo, t) {
-  const col = RC[modo], vals = t.puntos.map(p => p[col]).filter(v => v != null).sort((x, y) => x - y);
+  // En la nieve, la inclinación de la ladera (60-ladera.js), por tramos: cada color es un rango de grados, no un degradado.
+  if (modo === 'lad') return { val: i => t.lad[i], pasos: true, cortes: LAD_BANDAS.map(b => b[0]), tokens: LAD_BANDAS.map(b => b[1]), extremos: [] };
+  const col = RC[modo], val = i => t.puntos[i][col], vals = t.puntos.map(p => p[col]).filter(v => v != null).sort((x, y) => x - y);
   const pct = q => vals[Math.min(vals.length - 1, Math.floor(q * vals.length))];
   const corre = REL.a && REL.a.dep === 'correr';
-  if (modo === 'pend') return { col, cortes: [-10, 0, 5, 10], tokens: ['--fondo', '--rec', '--tempo', '--int'], extremos: ['Baja al 10 %', 'Llano', 'Sube al 10 %'] };
+  if (modo === 'pend') return { val, cortes: [-10, 0, 5, 10], tokens: ['--fondo', '--rec', '--tempo', '--int'], extremos: ['Baja al 10 %', 'Llano', 'Sube al 10 %'] };
   const lo = pct(.03), hi = Math.max(pct(.97), lo + 1);
-  if (modo === 'vel') return { col, cortes: [lo, hi], tokens: ['--tempo', '--fondo'], extremos: corre ? [`${ritmoC(lo)} min/km`, '', `${ritmoC(hi)} min/km`] : [`${nf(lo, 0)} km/h`, '', `${nf(hi, 0)} km/h`] };
-  return { col, cortes: [lo, (lo + hi) / 2, hi], tokens: ['--fondo', '--tempo', '--int'], extremos: [`${nf(lo, 0)} ppm`, '', `${nf(hi, 0)} ppm`] };
+  if (modo === 'vel') return { val, cortes: [lo, hi], tokens: ['--tempo', '--fondo'], extremos: corre ? [`${ritmoC(lo)} min/km`, '', `${ritmoC(hi)} min/km`] : [`${nf(lo, 0)} km/h`, '', `${nf(hi, 0)} km/h`] };
+  return { val, cortes: [lo, (lo + hi) / 2, hi], tokens: ['--fondo', '--tempo', '--int'], extremos: [`${nf(lo, 0)} ppm`, '', `${nf(hi, 0)} ppm`] };
 }
 function relColores(esc) {
   const rgb = esc.tokens.map(relRgb), sin = relRgb('--label-3');
   return v => {
     if (v == null) return `rgb(${sin.join(',')})`;
+    if (esc.pasos) return `rgb(${rgb[ladBanda(v)].join(',')})`;
     const c = esc.cortes; let k = 0; while (k < c.length - 2 && v > c[k + 1]) k++;
     const f = Math.max(0, Math.min(1, (v - c[k]) / (c[k + 1] - c[k])));
     return `rgb(${rgb[k].map((x, j) => Math.round(x + (rgb[k + 1][j] - x) * f)).join(',')})`;
@@ -51,7 +54,7 @@ function relColores(esc) {
 /* Paradas del degradado a lo largo del trazado: [fracción de la distancia, color]. Sirven al mapa y al perfil. */
 function relParadas(t, modo) {
   const esc = relEscala(modo, t), color = relColores(esc), n = t.puntos.length, paso = Math.max(1, Math.floor(n / 300)), out = [];
-  for (let i = 0; i < n; i += paso) { const f = t.frac[i]; if (!out.length || f > out[out.length - 1][0]) out.push([f, color(t.puntos[i][esc.col])]); }
+  for (let i = 0; i < n; i += paso) { const f = t.frac[i]; if (!out.length || f > out[out.length - 1][0]) out.push([f, color(esc.val(i))]); }
   return out;
 }
 
@@ -93,7 +96,7 @@ function relAltitudDeEjemplo(map, t) {
    ({ editor: true }, con su trazado ya en REL_TRAZAS); sin ella, la actividad `id`. */
 function abrirRelieve(id, ruta) {
   const a = ruta || actById(id); if (!a) return;
-  cerrarRelieve(true); REL.a = a; REL.t = null; REL.i = 0; REL.f = 0; REL.vel = 1; REL.play = false; REL.tramo = null; REL.ext = null; REL.modo = 'pend'; REL.foco = document.activeElement;
+  cerrarRelieve(true); REL.a = a; REL.t = null; REL.i = 0; REL.f = 0; REL.vel = 1; REL.play = false; REL.tramo = null; REL.ext = null; REL.modo = REL.quiere = ladNieve(a.dep) ? 'lad' : 'pend'; REL.foco = document.activeElement;
   const el = document.createElement('div'); el.className = 'mapfull relieve'; el.id = 'relieve'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', `Recorrido en relieve: ${a.lugar}`);
   el.innerHTML = `<div class="mf-top"><button class="close" type="button" aria-label="Cerrar el mapa" data-a="rel-cerrar">${ic('close', 18)}</button>
       <div class="seg" role="group" aria-label="Pintar el recorrido según" id="rel-seg" style="flex:1" hidden></div><h2 class="rel-titulo" id="rel-titulo">${esc(a.lugar)}</h2>${a.editor ? '<button class="btn fill rel-guardar" type="button" data-a="ed-guardar">Guardar en Garmin</button>' : a.ruta && fuenteDatos() === 'vivo' ? `<button class="btn tonal rel-guardar" type="button" data-a="ed-abrir" data-v="${esc(a.ruta)}" data-dep="${a.dep}" data-n="${esc(a.lugar)}">Cambiar un tramo</button>` : ''}</div>
@@ -101,6 +104,7 @@ function abrirRelieve(id, ruta) {
       <p class="rel-estado" id="rel-estado" role="status">Cargando el relieve…</p>
       <div class="mf-zoom rel-zoom" hidden><button type="button" aria-label="Acercar" data-a="rel-zoom" data-v="1">${ic('plus', 22)}</button><button type="button" aria-label="Alejar" data-a="rel-zoom" data-v="-1">${ic('minus', 22)}</button><button type="button" aria-label="Ver el recorrido entero" data-a="rel-entero">${ic('sync', 20)}</button></div>
       <div class="seg rel-tipo" id="rel-tipo" role="group" aria-label="Tipo de mapa" hidden></div>
+      <div class="lad-ctl" id="rel-lad" hidden></div>
       <div class="rel-play" id="rel-play" hidden></div></div>
     <div class="rel-panel" id="rel-panel" hidden></div>`;
   app.append(el); requestAnimationFrame(() => el.classList.add('in')); el.querySelector('.close').focus();
@@ -141,13 +145,16 @@ function relMontar(t) {
     // Foto aérea (Esri) y topográfico (OpenTopoMap), encima de todo el mapa base y apagados hasta que se eligen; los nombres, por encima.
     map.addSource('sat', { type: 'raster', tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'], tileSize: 256, maxzoom: 19, attribution: 'Imágenes © Esri, Maxar, Earthstar Geographics' });
     map.addSource('topo', { type: 'raster', tiles: ['https://tile.opentopomap.org/{z}/{x}/{y}.png'], tileSize: 256, maxzoom: 17, attribution: '© OpenTopoMap (CC-BY-SA)' });
-    map.addLayer({ id: 'sat', type: 'raster', source: 'sat', layout: { visibility: 'none' }, paint: { 'raster-brightness-min': .06, 'raster-saturation': .12, 'raster-contrast': .06 } }); // la foto, un punto más clara y viva: tal cual, el bosque queda casi negro map.addLayer({ id: 'topo', type: 'raster', source: 'topo', layout: { visibility: 'none' } });
+    map.addLayer({ id: 'sat', type: 'raster', source: 'sat', layout: { visibility: 'none' }, paint: { 'raster-brightness-min': .06, 'raster-saturation': .12, 'raster-contrast': .06 } }); // la foto, un punto más clara y viva: tal cual, el bosque queda casi negro
+    map.addLayer({ id: 'topo', type: 'raster', source: 'topo', layout: { visibility: 'none' } });
     // Un sombreado suave sobre la foto: sin él, a vista de pájaro la montaña se aplana.
     map.addLayer({ id: 'sombras-sat', type: 'hillshade', source: 'sombras', layout: { visibility: 'none' }, paint: { 'hillshade-exaggeration': .16, 'hillshade-shadow-color': '#0b1420', 'hillshade-highlight-color': 'rgba(255,255,255,.35)', 'hillshade-accent-color': '#0b1420' } });
     // Días de esquí y de skimo: las pistas y los remontes (OpenSnowMap), encima de la foto o del mapa.
     if (['esqui', 'skimo'].includes(REL.a.dep)) {
       map.addSource('pistas', { type: 'raster', tiles: ['https://tiles.opensnowmap.org/pistes/{z}/{x}/{y}.png'], tileSize: 256, maxzoom: 18, attribution: 'Pistas © OpenSnowMap (CC-BY-SA)' });
       map.addLayer({ id: 'pistas', type: 'raster', source: 'pistas', paint: { 'raster-opacity': .9 } });
+      // Y la inclinación de las laderas, debajo de las pistas: así se ve por dónde pasaste y lo empinado que era alrededor.
+      ladCapa(map, 'pistas');
     }
     // Las cumbres con su altitud: el mapa base no las pinta.
     const simbolos = map.getStyle().layers.filter(l => l.type === 'symbol');
@@ -174,14 +181,18 @@ function relMontar(t) {
     relPintar();
     // Sin altitud (el ejemplo, o una ruta que Garmin guarda sin ella), se lee del relieve del mapa.
     if (t.ejemplo || !t.tiene.alt) map.once('idle', () => { if (REL.map === map && relAltitudDeEjemplo(map, t)) relPintar(); });
+    // En la nieve, la inclinación de la ladera en cada punto: llega un momento después (se descarga el relieve de la zona).
+    if (ladNieve(REL.a.dep)) { relLaderas(); map.on('zoomend', relLaderas); ladTraza(t).then(ok => { if (ok && REL.map === map) relPintar(); }); }
   });
 }
 
 /* Pinta la línea, el perfil y la leyenda con el modo elegido. */
 function relPintar() {
   const t = REL.t, map = REL.map; if (!t || !map) return;
-  const modos = [['pend', 'Pendiente', t.tiene.alt], ['vel', REL.a.dep === 'correr' ? 'Ritmo' : 'Velocidad', t.tiene.vel], ['fc', 'Pulso', t.tiene.fc]].filter(m => m[2]);
-  if (!modos.some(m => m[0] === REL.modo)) REL.modo = modos.length ? modos[0][0] : null;
+  // En la nieve, con la inclinación de la ladera ya calculada, la pendiente del recorrido sobra: en zetas engaña.
+  const modos = [['lad', 'Inclinación', !!t.lad], ['pend', 'Pendiente', t.tiene.alt && !t.lad], ['vel', REL.a.dep === 'correr' ? 'Ritmo' : 'Velocidad', t.tiene.vel], ['fc', 'Pulso', t.tiene.fc]].filter(m => m[2]);
+  const hay = k => modos.some(m => m[0] === k);
+  REL.modo = hay(REL.quiere) ? REL.quiere : hay(REL.modo) ? REL.modo : modos.length ? modos[0][0] : null;
   const seg = $('#rel-seg'); seg.hidden = modos.length < 2; $('#rel-titulo').hidden = !seg.hidden; // con una sola manera de pintarlo no hay nada que elegir: va el nombre
   seg.innerHTML = modos.map(([k, l]) => `<button type="button" data-a="rel-modo" data-v="${k}" aria-pressed="${REL.modo === k}">${l}</button>`).join('');
   const paradas = REL.modo ? relParadas(t, REL.modo) : null, liso = `rgb(${relRgb('--tint').join(',')})`;
@@ -194,7 +205,7 @@ function relPintar() {
   const a0 = alts.length ? Math.min(...alts) : 0, a1 = alts.length ? Math.max(...alts) : 1, y = v => v == null ? H * .55 : 6 + (1 - (v - a0) / ((a1 - a0) || 1)) * (H - 10);
   const camino = `M0,${H} ${P.map(p => `L${(p[2] / kmT * W).toFixed(1)},${y(p[3]).toFixed(1)}`).join(' ')} L${W},${H}Z`;
   const esc = REL.modo ? relEscala(REL.modo, t) : null;
-  const leyenda = esc ? `<div class="rel-ley"><i style="background:linear-gradient(90deg,${esc.tokens.map((k, j) => `var(${k}) ${Math.round((esc.cortes[j] - esc.cortes[0]) / (esc.cortes[esc.cortes.length - 1] - esc.cortes[0]) * 100)}%`).join(',')})"></i><div>${esc.extremos.map(x => `<span>${x}</span>`).join('')}</div></div>` : '';
+  const leyenda = REL.modo === 'lad' ? (REL.tramo ? '' : relLadPanel(t)) : esc ? `<div class="rel-ley"><i style="background:linear-gradient(90deg,${esc.tokens.map((k, j) => `var(${k}) ${Math.round((esc.cortes[j] - esc.cortes[0]) / (esc.cortes[esc.cortes.length - 1] - esc.cortes[0]) * 100)}%`).join(',')})"></i><div>${esc.extremos.map(x => `<span>${x}</span>`).join('')}</div></div>` : '';
   const pan = $('#rel-panel'); pan.hidden = false;
   const enTramo = !!REL.tramo;
   pan.innerHTML = `<div class="rel-cifras" id="rel-cifras" aria-live="off" ${enTramo ? 'hidden' : ''}></div><div class="rel-tramo" id="rel-tramo" ${enTramo ? '' : 'hidden'}></div>
@@ -209,14 +220,32 @@ function relPintar() {
   relIr(REL.i);
   if (enTramo) { relTramoDedo($('#rel-perfil')); relTramoPintar(); }
 }
+/* En la nieve, bajo el perfil: lo más empinado del día (un toque lleva a ese punto) y los metros de bajada por inclinación. */
+function relLadPanel(t) {
+  const r = t.ladRes = ladResumen(t), total = r.bajada.reduce((x, y) => x + y, 0), hecha = !REL.a.ruta && !REL.a.editor;
+  const ir = (m, txt) => m ? `<button class="btn tonal" type="button" data-a="rel-ir" data-v="${m.i}" aria-label="Lo más empinado ${hecha ? 'que hiciste ' : ''}${txt}: ${nf(m.g, 0)} grados. Ir a ese punto">Máx. ${txt} <b>${nf(m.g, 0)}°</b></button>` : '';
+  const max = r.bajando || r.subiendo ? `<div class="lad-max">${ir(r.bajando, 'bajando')}${ir(r.subiendo, 'subiendo')}</div>` : '';
+  const reparto = total >= 20 ? `<div class="lad-reparto"><span class="small">Metros de bajada por inclinación</span><ol>${LAD_BANDAS.map((b, k) => `<li><i style="background:var(${b[1]})"></i><span>${b[3]}</span><b>${nf(r.bajada[k], 0)} m</b></li>`).join('')}</ol></div>` : '';
+  return max + reparto + '<p class="lad-nota small">Estimada con el relieve sin nieve. La máxima es la que dura 30 m seguidos.</p>';
+}
+/* El botón de la capa de laderas, con su leyenda cuando está puesta. Se recuerda (S.relLaderas). */
+function relLaderas() {
+  const map = REL.map, el = $('#rel-lad'); if (!map || !el || !map.getLayer('laderas')) return;
+  const on = S.relLaderas !== false; map.setLayoutProperty('laderas', 'visibility', on ? 'visible' : 'none');
+  el.hidden = false;
+  const lejos = on && map.getZoom() < 12 ? '<span class="lad-lejos">Acerca el mapa para verlas</span>' : '';
+  const k = `${on}${lejos ? 1 : 0}`; if (el.dataset.k === k) return; el.dataset.k = k; // en el repaso, el zoom cambia a cada imagen: solo se repinta si cambia algo
+  el.innerHTML = `<button type="button" class="lad-btn" data-a="rel-laderas" aria-pressed="${on}">${on ? '✓ ' : ''}Laderas</button>${on ? ladLeyendaMapa(lejos) : ''}`;
+}
 /* Mueve el punto del mapa y las cifras al punto i del trazado. */
 function relIr(i, enMarcha) {
   const t = REL.t; if (!t) return; REL.i = i; if (!enMarcha) REL.f = t.frac[i]; // al arrastrar por el perfil, el repaso sigue desde ahí
   const p = t.puntos[i], corre = REL.a.dep === 'correr';
   const sig = v => `${v > 0 ? '+' : v < 0 ? '−' : ''}${nf(Math.abs(v), 1)}`;
-  const c = [['', 'Km', nf(p[2], 1), ''], ['', 'Altitud', p[3] != null ? nf(p[3], 0) : '—', 'm'], ['pend', 'Pendiente', p[4] != null ? sig(p[4]) : '—', '%'],
+  const c = [['', 'Km', nf(p[2], 1), ''], ['', 'Altitud', p[3] != null ? nf(p[3], 0) : '—', 'm'],
+    t.lad ? ['lad', 'Inclinación', t.lad[i] != null ? `${nf(t.lad[i], 0)}°` : '—', ''] : ['pend', 'Pendiente', p[4] != null ? sig(p[4]) : '—', '%'],
     ['vel', corre ? 'Ritmo' : 'Velocidad', p[5] != null ? (corre ? ritmoC(p[5]) : nf(p[5], 1)) : '—', corre ? 'min/km' : 'km/h'], ['fc', 'Pulso', p[6] != null ? p[6] : '—', 'ppm']]
-    .filter(x => !x[0] || (x[0] === 'pend' ? t.tiene.alt : t.tiene[x[0]]));
+    .filter(x => !x[0] || x[0] === 'lad' || (x[0] === 'pend' ? t.tiene.alt : t.tiene[x[0]]));
   $('#rel-cifras').innerHTML = c.map(([k, l, v, u]) => `<div class="field${k && k === REL.modo ? ' on' : ''}"><span class="l">${l}</span><span class="v">${v}${u ? ` <small>${u}</small>` : ''}</span></div>`).join('');
   const x = p[2] / (t.puntos[t.puntos.length - 1][2] || 1) * 1000, cur = $('#rel-cursor'); cur.setAttribute('x1', x); cur.setAttribute('x2', x);
   $('#rel-rango').setAttribute('aria-valuetext', c.map(([, l, v, u]) => `${l} ${v}${u ? ' ' + u : ''}`).join(', '));
@@ -310,7 +339,8 @@ function relTramoDatos(t, i0, i1) {
     v ? [corre ? 'Ritmo medio' : 'Velocidad media', corre ? ritmoC(v) : nf(v, 1), corre ? 'min/km' : 'km/h'] : null,
     asc != null ? ['Subida', nf(asc, 0), 'm'] : null, des != null && des >= 1 ? ['Bajada', nf(des, 0), 'm'] : null, pend != null ? ['Pendiente media', sig(pend), '%'] : null,
     t.tiene.fc && s > 0 && a[10] != null ? ['Pulso medio', nf((b[10] - a[10]) / s, 0), 'ppm'] : null, t.tiene.w && s > 0 && a[11] != null ? ['Potencia media', nf((b[11] - a[11]) / s, 0), 'W'] : null,
-    s > 0 && asc != null && pend >= 3 ? ['Velocidad de subida', nf(asc / s * 3600, 0), 'm/h'] : null].filter(Boolean);
+    s > 0 && asc != null && pend >= 3 ? ['Velocidad de subida', nf(asc / s * 3600, 0), 'm/h'] : null,
+    t.lad ? ((m) => m != null ? ['Inclinación máx.', `${nf(m, 0)}°`, ''] : null)(ladMaxTramo(t, i0, i1)) : null].filter(Boolean);
 }
 /* Coloca las asas y la banda, escribe las cifras y marca el tramo en el mapa. */
 function relTramoPintar() {
@@ -360,6 +390,9 @@ function relTramoDedo(perfil) {
 }
 
 Object.assign(ACTIONS, {
+  'rel-laderas': () => { S.relLaderas = S.relLaderas === false; save(); relLaderas(); const b = $('#rel-lad .lad-btn'); if (b) b.focus(); },
+  'rel-ir': el => { const i = +el.dataset.v, t = REL.t, m = REL.map; if (!t) return; if (REL.play) relPausar(); relIr(i); const r = $('#rel-rango'); if (r) r.value = i;
+    const p = t.puntos[i]; if (m) m.easeTo({ center: [p[0], p[1]], zoom: Math.max(m.getZoom(), 15), duration: reduced ? 0 : 600 }); },
   'rel-mapa': el => { S.relMapa = el.dataset.v; save(); relMapa(); const b = $(`#rel-tipo [data-v="${S.relMapa}"]`); if (b) b.focus(); },
   'rel-tramo': () => { const t = REL.t; if (!t) return; if (REL.play) relPausar(); const n = t.puntos.length - 1, i0 = REL.i < n - 1 ? REL.i : 0;
     REL.tramo = [i0, Math.min(n, i0 + Math.max(2, Math.round(n / 5)))]; relPintar(); relBotones(); relTramoEncuadrar(); const r = $('#rel-t0'); if (r) r.focus({ preventScroll: true }); },
@@ -368,7 +401,7 @@ Object.assign(ACTIONS, {
   'rel-vel': () => { REL.vel = REL_VELS[(REL_VELS.indexOf(REL.vel) + 1) % REL_VELS.length]; relBotones(); const b = $('#rel-play .rel-vel'); if (b) b.focus(); },
   'rel-abrir': el => abrirRelieve(el.dataset.v),
   'rel-ruta': el => abrirRelieve(null, { id: `ruta:${el.dataset.v}`, ruta: el.dataset.v, lugar: el.dataset.n || 'Ruta', dep: el.dataset.dep || 'bici' }), 'rel-cerrar': () => cerrarRelieve(),
-  'rel-modo': el => { REL.modo = el.dataset.v; relPintar(); const b = $(`#rel-seg [data-v="${REL.modo}"]`); if (b) b.focus(); },
+  'rel-modo': el => { REL.modo = REL.quiere = el.dataset.v; relPintar(); const b = $(`#rel-seg [data-v="${REL.modo}"]`); if (b) b.focus(); },
   'rel-zoom': el => { const m = REL.map, v = +el.dataset.v; if (!m) return;
     if (REL.play && !reduced) { if (REL.entra) REL.entra.z1 = Math.min(m.getMaxZoom(), REL.entra.z1 + v); else REL.zoomObj = Math.max(m.getMinZoom(), Math.min(m.getMaxZoom(), (REL.zoomObj ?? m.getZoom()) + v)); return; }
     m.easeTo({ zoom: m.getZoom() + v, duration: reduced ? 0 : 300 }); },
